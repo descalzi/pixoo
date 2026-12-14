@@ -105,6 +105,7 @@ async function pixooRead(cmd, params = {}) {
     body: JSON.stringify({ Command: cmd, ...params }),
   });
   const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'server error ' + r.status);  // the home server couldn't reach the Pixoo
   const code = j.error_code ?? j.ReturnCode ?? 0;  // newer firmware replies with ReturnCode/ReturnMessage
   if (code !== 0) throw new Error(j.ReturnMessage || 'error ' + code);
   return j;
