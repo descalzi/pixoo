@@ -13,6 +13,7 @@ import math
 import struct
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import zlib
@@ -31,6 +32,18 @@ FEEDS = (
 )
 
 # ---- fonts ------------------------------------------------------------------------------
+# Letters the fonts don't have but that don't decompose into a base letter plus accent
+_FOLD = str.maketrans({'ß': 'SS', 'Ø': 'O', 'ø': 'O', 'Æ': 'AE', 'æ': 'AE', 'Œ': 'OE', 'œ': 'OE',
+                       'Ł': 'L', 'ł': 'L', 'Đ': 'D', 'đ': 'D', 'Ð': 'D', 'ð': 'D', 'Þ': 'TH', 'þ': 'TH',
+                       'ı': 'I', '‘': "'", '’': "'", '–': '-', '—': '-'})
+
+
+def text(s):
+    """Upper case, with accents dropped (SÃO PAULO -> SAO PAULO) so every letter has a glyph."""
+    s = unicodedata.normalize('NFKD', str(s or '').translate(_FOLD))
+    return ''.join(ch for ch in s if not unicodedata.combining(ch)).upper()
+
+
 # 3x5, the same as FONT in web/js/app.js
 SMALL = {
     '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001111001111',
@@ -132,7 +145,7 @@ class Canvas:
 
     # -- text
     def small(self, s, x, y, col, align='left'):
-        s = str(s).upper()
+        s = text(s)
         if align == 'right':
             x -= small_width(s)
         elif align == 'center':
@@ -147,7 +160,7 @@ class Canvas:
 
     def fancy(self, s, x, y, top, bottom, align='left'):
         """Gradient, bevel, outline and drop shadow, like fancyText in web/js/pixelart.js."""
-        s = str(s).upper()
+        s = text(s)
         w, h = big_width(s), 7
         if align == 'right':
             x -= w
@@ -195,16 +208,16 @@ class Canvas:
 
 
 def small_width(s):
-    return max(0, len(str(s)) * 4 - 1)
+    return max(0, len(text(s)) * 4 - 1)
 
 
 def big_width(s):
-    return max(0, sum(len(BIG.get(ch, BIG[' '])[0]) + 1 for ch in str(s).upper()) - 1)
+    return max(0, sum(len(BIG.get(ch, BIG[' '])[0]) + 1 for ch in text(s)) - 1)
 
 
 def fit_words(s, max_px):
     """As many whole words as fit, else the first word cut short."""
-    words, out = str(s or '').upper().split(), ''
+    words, out = text(s).split(), ''
     for w in words:
         trial = (out + ' ' + w).strip()
         if small_width(trial) > max_px:
@@ -214,7 +227,7 @@ def fit_words(s, max_px):
 
 
 def cut(s, max_px):
-    s = str(s or '').upper()
+    s = text(s)
     while s and small_width(s) > max_px:
         s = s[:-1]
     return s.strip()
@@ -546,7 +559,7 @@ def render_card(p, route, logo):
     if o.get("iata_code") and d.get("iata_code"):
         txt = f"{o['iata_code']} > {d['iata_code']}"
         c.fancy(txt, 32, 23, '#FFFFFF', '#8FD3FF', align='center')
-        left, right = (str(a.get("municipality") or a.get("name") or "").upper() for a in (o, d))
+        left, right = (text(a.get("municipality") or a.get("name")) for a in (o, d))
         if small_width(left) + small_width(right) > 58:
             left, right = cut(left, 29), cut(right, 29)
         c.small(left, 1, 33, MUTED)
