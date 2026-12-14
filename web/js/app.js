@@ -1249,6 +1249,7 @@ function renderNow() {
   $('nowSub').title = st.error || '';
   bar.querySelector('.now-label').textContent = st.error ? 'Should be on the Pixoo:' : 'On the Pixoo:';
   if (st.error) sub = 'Can\'t reach the Pixoo. Check it\'s switched on and on your wifi.';
+  else if (st.problem) sub = 'The home server hit a snag: ' + st.problem;
   else if (up) sub = up.by === 'server' ? `Loading the next animation: frame ${up.done} of ${up.total}` : `Sending frame ${up.done} of ${up.total}`;
   $('nowSub').textContent = sub; $('nowSub').hidden = !sub;
   $('nowProgress').hidden = !up || !!st.error;

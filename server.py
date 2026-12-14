@@ -85,10 +85,11 @@ class Pixoo:
         # for the page's status bar: the animation upload in progress, and the last failure
         self.upload = None    # {"by": "server" | "page", "done", "total", "at"}
         self.error, self.error_at = None, 0.0
+        self.ok_at = 0.0  # when the device last answered anything
 
     def note_upload(self, by, done, total):
         self.upload = {"by": by, "done": done, "total": total, "at": time.time()}
-        self.error_at = 0.0  # it took a frame, so it is reachable again
+        self.ok_at = time.time()  # it took a frame, so it is reachable again
 
     def note_error(self, e):
         self.error, self.error_at = str(e), time.time()
@@ -146,10 +147,14 @@ class Pixoo:
                         raise
                     self.detect()  # device may have rebooted or changed firmware
                     reply = self._post(self.url, body)
+                self.ok_at = time.time()  # any answer means it's reachable, for the status bar
                 if frame:
                     ms = (time.monotonic() - t0) * 1000
                     self.frame_ms = ms if self.frame_ms is None else self.frame_ms * .8 + ms * .2
                 return reply
+            except OSError as e:
+                self.note_error(e)
+                raise
             finally:
                 self.last = time.monotonic()
 
@@ -426,14 +431,15 @@ class Handler(SimpleHTTPRequestHandler):
         up = px.upload
         if up and (up["done"] >= up["total"] or time.time() - up["at"] > 6):
             up = None
-        error = None
-        if time.time() - px.error_at < 90:
-            error = px.error
-        elif t.running and t.error:
-            error = t.error
-        elif i.running and i.error:
-            error = i.error
-        return {"on": on, "upload": up, "error": error,
+        # "error" means the Pixoo can't be reached: only when the device's most recent request failed.
+        # A character or info display that hit some other snag reports it as "problem" instead,
+        # so the status pill doesn't say Not connected while the device is answering fine.
+        error = px.error if px.error_at > px.ok_at else None
+        problem = None
+        for player in (t, i):
+            if player.running and player.error and not player.error.startswith("Pixoo unreachable"):
+                problem = player.error
+        return {"on": on, "upload": up, "error": error, "problem": problem,
                 "flights_auto": bool(fc.get("auto")), "auto_nm": fc.get("auto_nm"), "auto_ft": fc.get("auto_ft"),
                 "flights_note": f.auto_note() if fc.get("auto") else None}
 
