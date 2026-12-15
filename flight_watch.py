@@ -98,12 +98,28 @@ def render(st, airline, logo):
 
     o, d = r.get("origin") or {}, r.get("destination") or {}
     if o.get("iata") and d.get("iata"):
-        c.fancy(f"{o['iata']} > {d['iata']}", 32, 23, '#FFFFFF', '#8FD3FF', align='center')
+        # city names on top, then how far is left (or the whole trip before take-off and after landing)
         left, right = text(o.get("city") or o.get("name")), text(d.get("city") or d.get("name"))
         if small_width(left) + small_width(right) > 58:
             left, right = cut(left, 29), cut(right, 29)
-        c.small(left, 1, 33, MUTED)
-        c.small(right, 63, 33, MUTED, align='right')
+        c.small(left, 1, 23, FG)
+        c.small(right, 63, 23, FG, align='right')
+        km, label = None, "KM TO GO"
+        if st["state"] in ("air", "lost", "ground") and st.get("remaining_nm") is not None:
+            km = st["remaining_nm"] * 1.852
+        else:
+            try:
+                km = distance_nm(float(o["lat"]), float(o["lon"]), float(d["lat"]), float(d["lon"])) * 1.852
+                label = "KM FLIGHT"
+            except (KeyError, TypeError, ValueError):
+                km = None
+        if km is not None:
+            num = str(round(km))
+            w = big_width(num) + 3 + small_width(label)
+            x = c.fancy(num, 32 - w // 2, 30, '#FFFFFF', '#8FD3FF')
+            c.small(label, x + 3, 32, MUTED)
+        else:
+            c.small(f"{o['iata']} > {d['iata']}", 32, 32, MUTED, align='center')
     else:
         sub = st.get("callsign") or st.get("reg") or ""
         if sub and sub != st["name"] and big_width(sub) <= 62:
