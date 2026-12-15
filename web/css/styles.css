@@ -180,6 +180,11 @@
   .flight-facts dd { margin: 0; font-family: var(--font-display); font-size: var(--text-base); font-weight: 700; overflow-wrap: anywhere; }
   .flight-facts .wide { grid-column: 1 / -1; }
   .flight-facts:empty { display: none; }
+  .view > .segmented { justify-self: start; margin-top: calc(-1 * var(--s-2)); }
+  .flight-mode { display: grid; gap: var(--s-6); min-width: 0; }
+  .flight-mode > .lede { margin-top: 0; }
+  .flight-progress { height: 8px; border-radius: var(--radius-full, 999px); background: var(--surface-2); overflow: hidden; margin-top: var(--s-2); }
+  .flight-progress > span { display: block; height: 100%; background: var(--fill-mint, #7CF0C5); border-radius: inherit; }
   .field-inline-2 { display: flex; gap: var(--s-2); }
   .field-inline-2 input { flex: 1; min-width: 0; }
   details.more summary { cursor: pointer; padding: 12px 0; font-weight: 600; font-size: var(--text-sm); color: var(--fg-muted); }

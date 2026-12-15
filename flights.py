@@ -79,7 +79,7 @@ BIG = {
     'W': '10001 10001 10001 10101 10101 10101 01010', 'X': '10001 10001 01010 00100 01010 10001 10001',
     'Y': '10001 10001 01010 00100 00100 00100 00100', 'Z': '11111 00001 00010 00100 01000 10000 11111',
     '-': '000 000 000 111 000 000 000', '.': '0 0 0 0 0 0 1', ' ': '00 00 00 00 00 00 00',
-    '>': '00000 00100 00010 11111 00010 00100 00000',
+    '>': '00000 00100 00010 11111 00010 00100 00000', ':': '0 0 1 0 1 0 0',
 }
 BIG = {k: v.split() for k, v in BIG.items()}
 
@@ -522,12 +522,8 @@ def draw_arrow(c, cx, cy, deg, col):
         c.line(tx, ty, tx + math.sin(a) * 2.6, ty - math.cos(a) * 2.6, col)
 
 
-def render_card(p, route, logo):
-    """p: closest() result; route: adsbdb-style dict or None; logo: (grid, colour) or None."""
-    airline = (route or {}).get("airline") or {}
-    brand = (logo[1] if logo and logo[1] else None) or _hash_colour(airline.get("icao") or p["callsign"][:3])
-    c = Canvas()
-    # header band in the airline's colour
+def draw_header(c, name, airline, logo, brand, sub=None):
+    """The card's top band in the airline's colour: logo tile, flight name, airline name."""
     band = _mix(BG, brand, .45)
     c.rect(0, 0, S, 19, band)
     c.rect(0, 19, S, 1, _mix(BG, brand, .8))
@@ -547,12 +543,20 @@ def render_card(p, route, logo):
                     c.put(3 + x, 3 + y, _mix(brand, (0, 0, 0), .35))
     for x, y in ((1, 1), (17, 1), (1, 17), (17, 17)):  # round the tile's corners
         c.put(x, y, band)
-    name = p["callsign"] or p["reg"] or (p["hex"] or "").upper()
     if big_width(name) <= 43:
         c.fancy(name, 21, 2, '#FFFFFF', '#FFD36B')
     else:
         c.small(name, 21, 3, FG)
-    c.small(fit_words(airline.get("name") or p.get("desc") or "", 42), 21, 12, _mix(FG, band, .25))
+    c.small(fit_words(airline.get("name") or sub or "", 42), 21, 12, _mix(FG, band, .25))
+
+
+def render_card(p, route, logo):
+    """p: closest() result; route: adsbdb-style dict or None; logo: (grid, colour) or None."""
+    airline = (route or {}).get("airline") or {}
+    brand = (logo[1] if logo and logo[1] else None) or _hash_colour(airline.get("icao") or p["callsign"][:3])
+    c = Canvas()
+    name = p["callsign"] or p["reg"] or (p["hex"] or "").upper()
+    draw_header(c, name, airline, logo, brand, p.get("desc"))
 
     # route
     o, d = (route or {}).get("origin") or {}, (route or {}).get("destination") or {}
@@ -637,6 +641,7 @@ class FlightTracker:
         self.takeover, self.resume_tilly, self.last_close = False, False, 0.0
         self.page_at = 0.0
         self.watch_at = 0.0
+        self.other = None  # the single-flight tracker (flight_watch.py), which shares the display
         self.lock = threading.Lock()
         self.wake = threading.Event()
         threading.Thread(target=self._run, name="flights", daemon=True).start()
@@ -669,6 +674,8 @@ class FlightTracker:
             raise ValueError("Set your location in Settings first")
         if self.tilly.running:
             self.tilly.stop()
+        if self.other:
+            self.other.stop()
         self.takeover = False
         self.config["showing"] = True
         self.pushed = None
@@ -710,6 +717,8 @@ class FlightTracker:
             return "Showing on the Pixoo now, because this plane is close."
         if c["showing"]:
             return "The card is already on the Pixoo, so there's nothing to take over."
+        if self._tracking_one():
+            return "Paused while the flight you're tracking is on the Pixoo."
         if not self.home():
             return "Waiting for a location in Settings."
         left = PAGE_PAUSE_S - (time.time() - self.page_at)
@@ -857,6 +866,9 @@ class FlightTracker:
         if self.pixoo.play([frame], 1000):
             self.pushed, self.pushed_at, self.pushed_hex = frame, time.time(), (self.plane or {}).get("hex")
 
+    def _tracking_one(self):
+        return bool(self.other and self.other.config.get("showing"))
+
     def _close_enough(self):
         p, c = self.plane, self.config
         return bool(p and p["dist"] <= c["auto_nm"] and p["alt"] is not None and p["alt"] <= c["auto_ft"])
@@ -887,7 +899,7 @@ class FlightTracker:
                     c = self.config
                     if c["showing"]:
                         self._push()
-                    elif c["auto"] and time.time() - self.page_at > PAGE_PAUSE_S:
+                    elif c["auto"] and time.time() - self.page_at > PAGE_PAUSE_S and not self._tracking_one():
                         if self._close_enough():
                             self.last_close = time.time()
                             if not self.takeover:

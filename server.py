@@ -24,6 +24,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import gifenc
+from flight_watch import FlightWatch
 from flights import FlightTracker
 from live_info import InfoPlayer
 from tilly_player import TillyPlayer
@@ -273,6 +274,7 @@ class Handler(SimpleHTTPRequestHandler):
     info: InfoPlayer = None
     shows: Shows = None
     flights: FlightTracker = None
+    watch: FlightWatch = None  # one flight Martin picked, followed wherever it is
     gif_host: "GifHost" = None  # GIFs the Pixoo can download
     page_now = None  # what the page last sent: {"what", "at"}
     config_file: Path = None  # settings shared by every device that opens the page (weather location)
@@ -312,6 +314,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, self._now())
         if self.path == "/api/flights/status":
             return self._json(200, self.flights.status())
+        if self.path == "/api/watch/status":
+            return self._json(200, self.watch.status())
         if self.path.startswith("/gif/") and self.path[5:] in self.gif_host.files:
             data = self.gif_host.files[self.path[5:]]
             self.gif_host.fetched.add(self.path[5:])
@@ -333,11 +337,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._tilly(self.path[len("/api/tilly/"):], msg)
         if self.path.startswith("/api/flights/"):
             return self._flights(self.path[len("/api/flights/"):], msg)
+        if self.path.startswith("/api/watch/"):
+            return self._watch(self.path[len("/api/watch/"):], msg)
         if self.path.startswith("/api/info/"):
             try:
                 action = self.path[len("/api/info/"):]
                 if action == "start":
                     self.flights.stop()  # the info display takes the display
+                    self.watch.stop()
                     self.shows.stop(save=True)
                     self.info.start(msg)
                 elif action == "stop":
@@ -349,6 +356,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, self.shows.status())
         if self.path == "/api/gif":
             self.flights.page_drew()
+            self.watch.page_drew()
             return self._gif(msg)
         if self.path == "/api/now":  # the page names what it just sent, for everyone's status bar
             self._set_page_now(str(msg.get("what") or "")[:80] or None)
@@ -380,6 +388,7 @@ class Handler(SimpleHTTPRequestHandler):
         draw = str(msg.get("Command", "")).startswith("Draw/")
         if draw:
             self.flights.page_drew()
+            self.watch.page_drew()
             self.shows.stop()
         if draw and (not self.page_now or time.time() - self.page_now["at"] > 120):
             self._set_page_now(None)  # something from the page; it may name it
@@ -414,7 +423,10 @@ class Handler(SimpleHTTPRequestHandler):
         """What's on the Pixoo right now, for the status bar on every page."""
         f, t, i, px = self.flights, self.tilly, self.info, self.pixoo
         fc = f.config
-        if fc.get("showing") or f.takeover:
+        if self.watch.config.get("showing"):
+            w = self.watch
+            on = {"kind": "watch", "what": w.name(), "state": w.state}
+        elif fc.get("showing") or f.takeover:
             p = f.plane or {}
             on = {"kind": "flight", "takeover": bool(f.takeover),
                   "what": p.get("callsign") or p.get("reg") or None}
@@ -480,6 +492,7 @@ class Handler(SimpleHTTPRequestHandler):
                                         "packs": self.tilly.packs})
             if action == "start":
                 self.flights.stop()  # the character takes the display
+                self.watch.stop()
                 self.shows.stop()
                 cfg = self._config()  # fall back to the shared weather location from Settings
                 self.tilly.start({"lat": cfg.get("lat"), "lon": cfg.get("lon"), **{k: v for k, v in msg.items() if v}})
@@ -504,6 +517,20 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, KeyError, TypeError) as e:
             return self._json(400, {"error": str(e)})
         return self._json(200, self.flights.status())
+
+    def _watch(self, action, msg):
+        try:
+            if action == "config":
+                self.watch.configure(msg)
+            elif action == "show":
+                self.watch.show(msg)
+            elif action == "stop":
+                self.watch.stop()
+            else:
+                return self._json(404, {"error": "not found"})
+        except (ValueError, KeyError, TypeError) as e:
+            return self._json(400, {"error": str(e)})
+        return self._json(200, self.watch.status())
 
     def end_headers(self):
         # make browsers check for a newer page/script every time, so an update shows up after a
@@ -568,6 +595,7 @@ def main():
     Handler.shows = Shows(Handler.tilly, Handler.info)
     Handler.flights = FlightTracker(Handler.pixoo, Handler.shows, here / "data",
                                     location=lambda: Handler._config(Handler))  # resumes Flights if it was on
+    Handler.watch = FlightWatch(Handler.pixoo, Handler.shows, here / "data", Handler.flights)  # resumes too
     handler = partial(Handler, directory=str(web))
     # If the port is taken (8080 often is), try the next ones instead of failing.
     for port in range(args.port, args.port + 20):

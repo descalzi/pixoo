@@ -5,7 +5,7 @@ const $$ = sel => [...document.querySelectorAll(sel)];
 const cv = $('screen'), ctx = cv.getContext('2d');
 // Choices shared through the home server (data/config.json), so every device sees the same.
 // The theme and the connection settings stay per device.
-const SHARED = new Set(['character', 'mixChars', 'effect', 'game', 'infoKind', 'uploads', 'sendMethod', 'liveFace']);
+const SHARED = new Set(['character', 'mixChars', 'effect', 'game', 'infoKind', 'uploads', 'sendMethod', 'liveFace', 'flightMode']);
 let sharedQueue = null;
 const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
@@ -581,8 +581,8 @@ $('speed').onchange = () => { if (stageOwner === 'effect') renderEffect(currentE
 
 // ---------- flights: the home server tracks the closest plane and draws its card (flights.py) ----------
 let flightPoll = null, flightsBlocked = false;
-async function flightsApi(path, body) {
-  const r = await fetch('api/flights/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function flightsApi(path, body, base = 'api/flights/') {
+  const r = await fetch(base + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'server error ' + r.status);
   return j;
@@ -629,12 +629,12 @@ function showFlights(st) {
   const onPixoo = st.showing || st.takeover;
   $('flightsBar').hidden = !onPixoo;
   $('flightsText').textContent = st.takeover ? 'On the Pixoo while this plane is close' : 'On the Pixoo, updating every 10 seconds';
-  if (stageOwner === 'flights') {
+  if (stageOwner === 'flights' && flightMode === 'nearby') {
     if (st.frame) { frames = [b64Image(st.frame)]; frameIdx = 0; }
     setStage(p ? (p.callsign || p.reg || 'Flights') : 'Flights', onPixoo ? 'On the Pixoo now' : 'Press Send to show it on the Pixoo');
   }
   clearTimeout(flightPoll);
-  if (route === 'flights') flightPoll = setTimeout(flightsStatus, 10000);
+  if (route === 'flights' && flightMode === 'nearby') flightPoll = setTimeout(flightsStatus, 10000);
 }
 async function flightsStatus() {
   if (!(await hasServer())) {
@@ -646,8 +646,8 @@ async function flightsStatus() {
 }
 function enterFlights() {
   stageOwner = 'flights'; frames = [new ImageData(S, S)]; frameIdx = 0;
-  setStage('Flights', 'Looking for planes…');
-  flightsStatus();
+  if (flightMode === 'one') { setStage(watchName || 'One flight', 'Type a flight number to follow it'); watchStatus(); }
+  else { setStage('Flights', 'Looking for planes…'); flightsStatus(); }
 }
 async function sendFlights() {
   try {
@@ -666,11 +666,116 @@ $('flightsStop').onclick = async () => {
   catch (e) { toast('Could not stop flights: ' + e.message, 'err'); }
 };
 
+// ---------- one flight: the home server follows a flight number wherever it is (flight_watch.py) ----------
+let flightMode = store.get('flightMode', 'nearby') === 'one' ? 'one' : 'nearby', watchName = '';
+function setFlightMode(m, save = true) {
+  flightMode = m; if (save) store.set('flightMode', m);
+  $$('[data-flight-mode]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.flightMode === m)));
+  $('flightsNearby').hidden = m !== 'nearby'; $('flightsOne').hidden = m !== 'one';
+  clearTimeout(flightPoll);
+  if (route === 'flights') enterFlights();
+}
+$$('[data-flight-mode]').forEach(b => b.onclick = () => setFlightMode(b.dataset.flightMode));
+const watchApi = (path, body) => flightsApi(path, body, 'api/watch/');
+const fmtClock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function fmtLeft(t) {
+  const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+}
+const WATCH_STATE = {
+  waiting: 'Not in the air yet', ground: 'On the ground', air: 'Flying', lost: 'Signal lost for now',
+  landed: 'Landed', error: 'No flight data',
+};
+function showWatch(st) {
+  const c = st.config, p = st.plane, r = st.route, o = r && r.origin, d = r && r.destination;
+  watchName = c.flight ? st.name : '';
+  if (document.activeElement !== $('watchFlight')) $('watchFlight').value = c.flight || '';
+  const facts = $('watchFacts'); facts.innerHTML = '';
+  const fact = (k, v, wide) => {
+    const el = document.createElement('div'); if (wide) el.className = 'wide';
+    el.append(Object.assign(document.createElement('dt'), { textContent: k }));
+    const dd = document.createElement('dd'); dd.append(v); el.append(dd); facts.append(el);
+    return dd;
+  };
+  if (c.flight) {
+    fact('Flight', [st.name, st.callsign && st.callsign !== st.name ? `(${st.callsign})` : ''].filter(Boolean).join(' '));
+    fact('Airline', st.airline || '–');
+    fact('Route', o && d ? `${o.city || o.iata} (${o.iata}) to ${d.city || d.iata} (${d.iata})` : 'Not known yet', true);
+    let status = WATCH_STATE[st.state] || st.state;
+    if (st.state === 'ground' && o && o.iata) status += ` at ${o.iata}`;
+    if (st.state === 'landed' && st.landed_at) status += ` at ${fmtClock(st.landed_at)}`;
+    if (st.state === 'lost' && st.seen_at) status += `, last seen ${fmtClock(st.seen_at)}`;
+    fact('Status', status);
+    if (st.eta) fact('Lands about', `${fmtClock(st.eta)}, in ${fmtLeft(st.eta)}`);
+    if (st.progress != null && st.state !== 'waiting') {
+      const pct = Math.round((st.state === 'landed' ? 1 : st.progress) * 100);
+      const dd = fact('Progress', `${pct}%` + (st.remaining_nm != null && st.state !== 'landed' ? `, ${fmtNum(Math.round(st.remaining_nm))} nm (${fmtNum(Math.round(st.remaining_nm * 1.852))} km) to go` : ''), true);
+      const bar = document.createElement('div'); bar.className = 'flight-progress';
+      bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', pct); bar.setAttribute('aria-valuemin', 0); bar.setAttribute('aria-valuemax', 100);
+      bar.setAttribute('aria-label', 'Journey');
+      bar.append(Object.assign(document.createElement('span'), { style: `width:${pct}%` })); dd.append(bar);
+    }
+    if (p && (st.state === 'air' || st.state === 'lost')) {
+      fact('Altitude', p.alt == null ? '–' : `${fmtNum(p.alt)} ft${p.vrate > 300 ? ', climbing' : p.vrate < -300 ? ', descending' : ''}`);
+      fact('Speed', p.speed == null ? '–' : `${p.speed} kt (${Math.round(p.speed * 1.852)} km/h)`);
+    }
+    if (p && (p.type || p.reg)) fact('Aircraft', [p.type, p.reg].filter(Boolean).join(' · '));
+  }
+  const when = st.updated ? new Date(st.updated * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null;
+  const every = ['air', 'lost', 'ground'].includes(st.state) ? '15 seconds' : 'minute';
+  $('watchNote').textContent = !c.flight ? '' : st.error ? `Can't get flight data right now (${st.error}). Trying again every ${every}.`
+    : !when ? 'Looking for this flight…'
+    : st.state === 'waiting' ? `Not seen in the air yet. Checking every minute. Last check ${when}.`
+    : `From ${st.feed}, updated ${when}.`;
+  const onPixoo = st.showing;
+  $('watchBar').hidden = !onPixoo;
+  $('watchText').textContent = `On the Pixoo, updating every ${every}`;
+  if (stageOwner === 'flights' && flightMode === 'one') {
+    if (st.frame) { frames = [b64Image(st.frame)]; frameIdx = 0; }
+    setStage(watchName || 'One flight', !c.flight ? 'Type a flight number to follow it' : onPixoo ? 'On the Pixoo now' : 'Press Send to show it on the Pixoo');
+  }
+  clearTimeout(flightPoll);
+  if (route === 'flights' && flightMode === 'one' && c.flight) flightPoll = setTimeout(watchStatus, st.frame ? 15000 : 3000);
+}
+async function watchStatus() {
+  if (!(await hasServer())) {
+    $('watchNote').textContent = 'Tracking a flight runs on your home server. Open this page from the server (python3 server.py) to use it.';
+    if (route === 'flights') { $('send').disabled = true; flightsBlocked = true; }
+    return;
+  }
+  try { showWatch(await watchApi('status')); } catch {}
+}
+$('watchForm').onsubmit = async e => {
+  e.preventDefault();
+  const flight = $('watchFlight').value.trim();
+  if (!flight) { $('watchHelp').textContent = 'Type a flight number first, like BA2490.'; $('watchFlight').focus(); return; }
+  $('watchFind').disabled = true;
+  try {
+    showWatch(await watchApi('config', { flight }));
+    $('watchHelp').textContent = `Following ${flight.toUpperCase()}. Press Send to put it on the Pixoo.`;
+  } catch (err) { $('watchHelp').textContent = err.message; }
+  finally { $('watchFind').disabled = false; }
+};
+async function sendWatch() {
+  const flight = $('watchFlight').value.trim();
+  if (!flight) { toast('Type a flight number first', 'err'); $('watchFlight').focus(); return; }
+  try {
+    if (overlayOn) { await pixoo('Draw/ClearHttpText'); overlayOn = false; }
+    showWatch(await watchApi('show', { flight }));
+    toast(`${flight.toUpperCase()} is on the Pixoo now`);
+  } catch (e) { toast('Could not show the flight: ' + e.message, 'err'); }
+}
+$('watchStop').onclick = async () => {
+  try { showWatch(await watchApi('stop', {})); toast('Stopped following on the Pixoo'); }
+  catch (e) { toast('Could not stop: ' + e.message, 'err'); }
+};
+setFlightMode(flightMode, false);
+
 $('send').onclick = () => {
   setTimeout(pollNow, 1500); // the status bar catches up with what was just sent
   if (stageOwner === 'info') return homeServer ? startInfoOnServer(infoPick) : startLive(infoPick);
   stopLive(); // whatever is sent now replaces the minute-by-minute info display
-  if (stageOwner === 'flights') return sendFlights();
+  if (stageOwner === 'flights') return flightMode === 'one' ? sendWatch() : sendFlights();
   if (stageOwner === 'character') return sendCharacter();
   const list = stageOwner === 'draw' ? drawFrames : frames;
   nowSending(stageOwner === 'draw' ? 'your drawing' : $('stageTitle').textContent);
@@ -1229,6 +1334,7 @@ function nowSending(what) {
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 function nowDescribe(on) {
   switch (on.kind) {
+    case 'watch': return `Following flight ${on.what}, updated by the home server`;
     case 'flight': return on.takeover ? `Flight ${on.what || ''} took over: a plane is flying close and low`.replace('  ', ' ')
       : `The flight card${on.what ? ` (${on.what})` : ''}, updated by the home server`;
     case 'character': {

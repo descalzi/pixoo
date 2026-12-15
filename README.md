@@ -33,6 +33,7 @@ Sections: Effects, Characters, Draw, Info, Flights, Play and Settings (Pixoo add
 - **Draw**: a 64×64 pixel editor with palette, fill, eraser and multiple frames.
 - **Info displays**: a clock, a clock with weather, a week forecast (seven rows: day, icon, low, range bar, high), or today in focus with the next six days along the bottom, all from [Open-Meteo](https://open-meteo.com) (free, no key). Updates every minute while the page is open.
 - **Flights** (needs the home server): the plane flying closest to home as a flight card: airline logo and callsign, route (e.g. STN > MAD with city names), altitude with a climb/descend marker, aircraft type, distance with an arrow pointing where it is, and speed. Send keeps it on the Pixoo, refreshed every 10 s, with the page closed. Optionally it takes over the Pixoo by itself when a plane is closer and lower than your limits, then goes back to the character that was playing (or the Pixoo's own clock) once it has gone. Home is the location from Settings.
+  **One flight** (same section): type a flight number (BA2490), callsign (BAW2490) or registration (G-EUPT) and follow that flight anywhere: route, a progress bar from origin to destination, altitude and speed, and an estimated landing time, then "Landed at 16:40". Send keeps it on the Pixoo with the page closed.
 - **Play**: three arcade games with the shaded pixel look: Snake, Rock Patrol (an asteroid-style shooter) and Lantern Maze (a maze chase). Play with the arrow keys and Space, by swiping, or with the on-screen pad. Each game runs in step with the Pixoo, so no move is dropped however few frames a second it manages.
 
 You can also open `web/index.html` directly on a computer on the same wifi. Phone browsers usually block
@@ -44,6 +45,13 @@ that, so use the server there.
 - Route and airline: [adsbdb.com](https://www.adsbdb.com) `GET /v0/callsign/{callsign}`, cached for 6 h. Logos: the square icons in `Jxck-S/airline-logos` (FlightAware set, then RadarBox) by ICAO code, else `pics.avs.io` by IATA code, cached in `data/logos2/` (an empty file means none was found). British Airways, easyJet and Ryanair (and their sister airlines) use hand-drawn 17x17 logos (`PIXEL_LOGOS`). `logo_tile()` turns the rest into 17x17 pixel art: it reduces the logo to its 3 or 4 main colours and gives each tile pixel the logo colour covering a third of it, so edges stay sharp and thin strokes stay solid.
 - `GET /api/flights/status` returns the closest plane, its route and the rendered card (`frame`, base64 RGB); `POST /api/flights/config` `{radius, auto, auto_nm, auto_ft}`, `POST /api/flights/show`, `POST /api/flights/stop`. Settings are kept in `data/flights.json`.
 - Anything the page draws stops the card and pauses auto takeover for 5 minutes; starting a character on the server stops it too.
+
+### One flight (flight_watch.py)
+
+- The flight number goes to adsbdb `GET /v0/callsign/{BA2490}` for the ICAO callsign and route (airport positions included); if that fails, the airline's ICAO code comes from a built-in table or `GET /v0/airline/{iata}`.
+- Position: `GET /v2/callsign/{callsign}` (or `/v2/reg/{reg}`) on airplanes.live, then adsb.lol and adsb.fi. Checked every 15 s while flying, every minute before take-off and after landing, and only while the card is on the Pixoo or the page is open. The Pixoo is refreshed at most every 30 s.
+- Progress = distance flown / (flown + left), straight lines between the airports. The landing time is distance left / ground speed, so an estimate; no free source gives timetable delays without a key. Landed = on the ground within 15 nm of the destination, or lost below 4,000 ft within 30 nm of it.
+- `GET /api/watch/status`, `POST /api/watch/config {flight}`, `POST /api/watch/show`, `POST /api/watch/stop`. Kept in `data/flight_watch.json`, with the trip so far, and resumed on restart. While it's on the Pixoo, closest-plane takeover waits.
 
 Every request the server sends to the Pixoo is printed in the server console as it goes out (`PIXOO >`) and when the reply comes back (`PIXOO <`), and logged to `data/pixoo.log`; the last 300 are at `http://<server>:8080/api/log`. Useful when the device freezes or restarts.
 
