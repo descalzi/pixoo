@@ -71,7 +71,7 @@ def _clock(t):
 
 def _span(minutes):
     minutes = max(0, round(minutes))
-    return f"{minutes // 60}H{minutes % 60:02d}" if minutes >= 60 else f"{minutes}M"
+    return f"{minutes // 60}H {minutes % 60:02d}" if minutes >= 60 else f"{minutes} MIN"
 
 
 def _airport(a):
@@ -132,15 +132,14 @@ def render(st, airline, logo):
             c.small(f"LAST SEEN {_clock(st['seen_at'])}", 32, 48, GOLD, align='center')
         else:
             alt = p.get("alt")
-            c.small("--" if alt is None else f"{alt:,}".replace(",", " ") + " FT", 1, 48, MINT)
+            c.small("--" if alt is None else f"{alt} FT", 1, 48, MINT)
             if p.get("speed") is not None:
                 c.small(f"{p['speed']} KT", 63, 48, SKY, align='right')
-        if st.get("eta"):
-            c.small("ETA", 1, 57, MUTED)
-            x = c.fancy(_clock(st["eta"]), 14, 55, '#FFFFFF', '#FFD36B')
-            left = (st["eta"] - time.time()) / 60
-            if x + 3 + small_width(_span(left)) <= 64:
-                c.small(_span(left), 63, 57, MUTED, align='right')
+        if st.get("eta"):  # landing time, then how long from now: 16:22   IN 44 MIN
+            x = c.fancy(_clock(st["eta"]), 1, 55, '#FFFFFF', '#FFD36B')
+            left = "IN " + _span((st["eta"] - time.time()) / 60)
+            if x + 3 + small_width(left) <= 64:
+                c.small(left, 63, 57, MUTED, align='right')
         elif st.get("remaining_nm") is not None:
             c.small(f"{round(st['remaining_nm'])} NM TO GO", 32, 57, MUTED, align='center')
     elif state == "landed":
